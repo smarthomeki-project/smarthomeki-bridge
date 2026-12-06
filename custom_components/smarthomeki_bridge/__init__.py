@@ -498,11 +498,18 @@ async def apply_dashboard_approved(hass, state, proposal, pid):
             # Separate durable backup; if backup fails, never save.
             backup = Store(hass, 1, "smarthomeki_bridge.backup_" + pid, private=True)
             await backup.async_save({"dashboard": state["dashboard_id"], "created_at": datetime.now(timezone.utc).isoformat(), "config": current})
-            await dashboard.async_save(new_config)  # HA Lovelace API: updates cache and fires lovelace_updated.
-            _, verified = await get_config(hass)
-            if digest(verified) != digest(new_config):
-                raise ValueError("Post-save verification failed; inspect dashboard and backup")
-            state["results"][pid] = {"status": "saved", "saved": True, "backup": "smarthomeki_bridge.backup_" + pid, "backup_id": pid}
+            reference = {"backup": "smarthomeki_bridge.backup_" + pid, "backup_id": pid}
+            try:
+                await dashboard.async_save(new_config)
+                _, verified = await get_config(hass)
+                if digest(verified) != digest(new_config):
+                    raise ValueError("Post-save verification mismatch")
+            except Exception:
+                _LOGGER.exception("Dashboard save or verification uncertain for %s", pid)
+                state["results"][pid] = {"status": "uncertain", "saved": None,
+                    "reason": "Inspect dashboard before retrying or restoring", **reference}
+                return
+            state["results"][pid] = {"status": "saved", "saved": True, **reference}
 
 
 
