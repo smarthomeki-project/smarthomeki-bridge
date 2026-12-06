@@ -29,3 +29,24 @@ async def preview(hass, args, validate):
         await validate(hass, "calendar_event", event)
         seen.append((event["summary"].strip().casefold(), start, end))
     return {"valid": True, "saved": False, "count": len(draft), "events": draft}
+
+
+async def execute(hass, args, validate, create):
+    """Preflight all events, then stop on first uncertain write."""
+    checked = await preview(hass, args, validate)
+    completed = []
+    for index, event in enumerate(checked["events"]):
+        try:
+            await validate(hass, "calendar_event", event)
+        except Exception:
+            return {"status": "partial" if completed else "failed",
+                    "completed": completed, "blocked_index": index,
+                    "remaining": list(range(index, checked["count"]))}
+        try:
+            await create(event)
+        except Exception:
+            return {"status": "uncertain", "completed": completed,
+                    "uncertain_index": index,
+                    "remaining": list(range(index + 1, checked["count"]))}
+        completed.append(index)
+    return {"status": "executed", "completed": completed, "remaining": []}
