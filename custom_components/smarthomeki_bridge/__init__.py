@@ -503,6 +503,9 @@ class MCPView(HomeAssistantView):
     requires_auth = True
 
     async def post(self, request):
+        user = request.get("hass_user")
+        if user is None or not user.is_active or not user.is_admin:
+            return self.json({"error": "Administrator access required"}, status_code=403)
         if request.content_length and request.content_length > 200000:
             return self.json({"error": "Too large"}, status_code=413)
         try:
