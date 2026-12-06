@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from aiohttp import web
 from . import extensions as ext
 from . import batch
+from . import automation_validation
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.components.lovelace.const import LOVELACE_DATA, MODE_STORAGE
 from homeassistant.core import callback
@@ -546,6 +547,7 @@ class MCPView(HomeAssistantView):
                 "old_card": {"type": "object"}, "new_card": {"type": "object"}},
                 "required": ["dashboard", "view_path", "old_card", "new_card"], "additionalProperties": False}
             result = {"tools": [
+                {"name": "preview_smarthomeki_automation", "description": "Validate an automation draft without saving or activating it.", "inputSchema": {"type": "object", "properties": {"automation_id": {"type": "string"}, "config": {"type": "object"}}, "required": ["automation_id", "config"], "additionalProperties": False}, "annotations": {"readOnlyHint": True}},
                 {"name": READ, "description": "Read only the SmartHomeKI Lovelace dashboard.", "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}, "annotations": {"readOnlyHint": True}},
                 {"name": PREVIEW, "description": "Validate card proposal without saving.", "inputSchema": args, "annotations": {"readOnlyHint": True}},
                 {"name": PROPOSE, "description": "Stage one card addition to SmartHomeKI. Does not save. Requires a separate physical/UI press of the configured Home Assistant approval input_button within 120 seconds; pressing the button commits the staged change. Always ask the user for explicit permission BEFORE calling this tool.", "inputSchema": args, "annotations": {"readOnlyHint": False, "destructiveHint": False}},
@@ -587,7 +589,12 @@ class MCPView(HomeAssistantView):
         elif method == "tools/call":
             name = params.get("name")
             args = params.get("arguments") or {}
-            if name in {t["name"] for t in ext.TOOLS}:
+            if name == "preview_smarthomeki_automation":
+                try:
+                    result = content(await automation_validation.preview(hass, args))
+                except Exception as exc:
+                    result = content({"valid": False, "saved": False, "reason": str(exc)}, True)
+            elif name in {t["name"] for t in ext.TOOLS}:
                 try:
                     result = content(await ext.dispatch(hass, state, name, args, stage))
                 except Exception as exc:
