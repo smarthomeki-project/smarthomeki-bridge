@@ -14,6 +14,7 @@ from aiohttp import web
 from . import extensions as ext
 from . import batch
 from . import automation_validation
+from . import calendar_batch
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.components.lovelace.const import LOVELACE_DATA, MODE_STORAGE
 from homeassistant.core import callback
@@ -372,6 +373,9 @@ async def record_audit(state, proposal, result):
         entry["backup"] = result["backup"]
     if "backup_id" in result:
         entry["backup_id"] = result["backup_id"]
+    for key in ("completed", "remaining", "blocked_index", "uncertain_index"):
+        if key in result:
+            entry[key] = result[key]
     records = (state["audit"] + [entry])[-500:]
     await state["audit_store"].async_save(records)
     state["audit"] = records
@@ -391,7 +395,14 @@ async def apply_approved(hass, state, expected_id, user_id):
             state["results"][pid] = {"status": "expired", "saved": False}
             return
         try:
-            if proposal.get("kind") == "extension":
+            if proposal.get("kind") == "calendar_batch":
+                if state["calendar"] != proposal["calendar"]:
+                    raise ValueError("Calendar changed since proposal")
+                async def create(event):
+                    await ext.apply(hass, state, {"extension": "calendar_event", "args": event})
+                outcome = await calendar_batch.execute(hass, proposal["args"], ext.validate, create)
+                state["results"][pid] = {**outcome, "saved": outcome["status"] == "executed"}
+            elif proposal.get("kind") == "extension":
                 await ext.apply(hass, state, proposal)
                 state["results"][pid] = {"status": "executed", "saved": True}
             elif proposal.get("kind") == "safe_action":
@@ -589,11 +600,32 @@ class MCPView(HomeAssistantView):
                     ("preview_smarthomeki_restore", "Validate a local dashboard backup by proposal ID; no save."),
                     ("propose_smarthomeki_restore", "Restore the entire dashboard from a local backup. Explicit chat approval before staging and separate HA approval button within 120 seconds. Saves current dashboard first.")
                 ]])
+            result["tools"].extend([
+                {"name": prefix + "_smarthomeki_calendar_batch",
+                 "description": "Validate family calendar batch without saving." if prefix == "preview" else "Stage up to 20 family calendar events. Explicit chat approval and separate HA approval button within 120 seconds required. Partial outcomes possible.",
+                 "inputSchema": {"type": "object", "properties": {"events": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"type": "object", "properties": {k: {"type": "string"} for k in ("summary", "start", "end")}, "required": ["summary", "start", "end"], "additionalProperties": False}}}, "required": ["events"], "additionalProperties": False},
+                 "annotations": {"readOnlyHint": prefix == "preview"}}
+                for prefix in ("preview", "propose")])
             result["tools"].append({"name": "get_smarthomeki_audit", "description": "Read recent local proposal outcomes and backup references, without operation payloads.", "inputSchema": {"type": "object", "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 100}}, "additionalProperties": False}, "annotations": {"readOnlyHint": True}})
         elif method == "tools/call":
             name = params.get("name")
             args = params.get("arguments") or {}
-            if name == "preview_smarthomeki_automation":
+            if name in ("preview_smarthomeki_calendar_batch", "propose_smarthomeki_calendar_batch"):
+                try:
+                    checked = await calendar_batch.preview(hass, args, ext.validate)
+                    if name.startswith("preview"):
+                        result = content(checked)
+                    else:
+                        async with state["lock"]:
+                            pid = stage(state, hass, {"kind": "calendar_batch", "calendar": state["calendar"], "args": {"events": checked["events"]}})
+                        await hass.services.async_call("persistent_notification", "create", {
+                            "title": "SmartHomeKI – Calendar batch approval",
+                            "message": f"{pid}: {json.dumps(checked['events'], ensure_ascii=False)}. Approve only if intended, within 120 seconds."
+                        }, blocking=False)
+                        result = content({**checked, "proposal_id": pid, "status": "pending", "expires_in_seconds": TTL})
+                except Exception as exc:
+                    result = content({"valid": False, "saved": False, "reason": str(exc) if isinstance(exc, ValueError) else type(exc).__name__}, True)
+            elif name == "preview_smarthomeki_automation":
                 try:
                     result = content(await automation_validation.preview(hass, args))
                 except Exception as exc:
