@@ -51,6 +51,39 @@ def plan(config, operations):
                 raise ValueError("Invalid index")
             views.remove(matches[0])
             views.insert(index, matches[0])
+        elif kind in ("add_card", "replace_card", "remove_card"):
+            required = {"kind", "path", "section"}
+            if kind != "add_card":
+                required.add("old_card")
+            if kind != "remove_card":
+                required.add("card")
+            if set(op) != required or len(matches) != 1:
+                raise ValueError("Invalid card operation")
+            view = matches[0]
+            section = op["section"]
+            if section is None:
+                cards = view.get("cards")
+            else:
+                sections = view.get("sections")
+                if not isinstance(sections, list) or type(section) is not int or not 0 <= section < len(sections):
+                    raise ValueError("Invalid section")
+                cards = sections[section].get("cards")
+            if not isinstance(cards, list):
+                raise ValueError("Unsupported card container")
+            if kind != "remove_card":
+                card = op["card"]
+                if not isinstance(card, dict) or not isinstance(card.get("type"), str) or not card["type"] or len(json.dumps(card).encode()) > 50000:
+                    raise ValueError("Invalid card")
+            if kind == "add_card":
+                cards.append(copy.deepcopy(card))
+            else:
+                indices = [i for i, existing in enumerate(cards) if existing == op["old_card"]]
+                if len(indices) != 1:
+                    raise ValueError("Expected exactly one original card")
+                if kind == "remove_card":
+                    cards.pop(indices[0])
+                else:
+                    cards[indices[0]] = copy.deepcopy(card)
         else:
             raise ValueError("Unsupported operation")
     return result
