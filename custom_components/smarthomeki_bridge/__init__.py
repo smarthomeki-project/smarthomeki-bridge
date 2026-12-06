@@ -15,6 +15,7 @@ from . import extensions as ext
 from . import batch
 from . import automation_validation
 from . import calendar_batch
+from . import native_catalog
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.components.lovelace.const import LOVELACE_DATA, MODE_STORAGE
 from homeassistant.core import callback
@@ -621,11 +622,19 @@ class MCPView(HomeAssistantView):
                  "inputSchema": {"type": "object", "properties": {"events": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"type": "object", "properties": {k: {"type": "string"} for k in ("summary", "start", "end")}, "required": ["summary", "start", "end"], "additionalProperties": False}}}, "required": ["events"], "additionalProperties": False},
                  "annotations": {"readOnlyHint": prefix == "preview"}}
                 for prefix in ("preview", "propose")])
+            result["tools"].append({"name": "get_smarthomeki_native_catalog", "description": "List official HA tool names and safety annotations without executing any tools.", "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}, "annotations": {"readOnlyHint": True}})
             result["tools"].append({"name": "get_smarthomeki_audit", "description": "Read recent local proposal outcomes and backup references, without operation payloads.", "inputSchema": {"type": "object", "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 100}}, "additionalProperties": False}, "annotations": {"readOnlyHint": True}})
         elif method == "tools/call":
             name = params.get("name")
             args = params.get("arguments") or {}
-            if name in ("preview_smarthomeki_calendar_batch", "propose_smarthomeki_calendar_batch"):
+            if name == "get_smarthomeki_native_catalog":
+                try:
+                    if args != {}:
+                        raise ValueError("No arguments accepted")
+                    result = content(await native_catalog.discover(hass, self.context(request)))
+                except Exception as exc:
+                    result = content({"executed": False, "reason": type(exc).__name__}, True)
+            elif name in ("preview_smarthomeki_calendar_batch", "propose_smarthomeki_calendar_batch"):
                 try:
                     checked = await calendar_batch.preview(hass, args, ext.validate)
                     if name.startswith("preview"):
