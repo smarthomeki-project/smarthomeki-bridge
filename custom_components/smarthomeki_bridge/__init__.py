@@ -338,6 +338,9 @@ async def async_setup(hass, config):
     state["energy_sensors"] = ext.ENERGY | entities
     state["settings_store"] = Store(hass, 1, "smarthomeki_bridge.settings", private=True)
     state["settings"] = await state["settings_store"].async_load() or ext.DEFAULTS.copy()
+    state["audit_store"] = Store(hass, 1, "smarthomeki_bridge.audit", private=True)
+    audit = await state["audit_store"].async_load()
+    state["audit"] = audit if isinstance(audit, list) else []
     hass.data[DOMAIN] = state
     hass.http.register_view(DashboardView())
     hass.http.register_view(MCPView())
@@ -357,6 +360,16 @@ async def async_setup(hass, config):
     hass.bus.async_listen("state_changed", on_button)
     ext.setup_reports(hass, state)
     return True
+
+
+async def record_audit(state, proposal, result):
+    entry = {"proposal_id": proposal["id"], "kind": proposal.get("kind", "add_card"),
+             "time": datetime.now(timezone.utc).isoformat(), "status": result["status"]}
+    if "backup" in result:
+        entry["backup"] = result["backup"]
+    records = (state["audit"] + [entry])[-500:]
+    await state["audit_store"].async_save(records)
+    state["audit"] = records
 
 
 async def apply_approved(hass, state):
@@ -388,6 +401,11 @@ async def apply_approved(hass, state):
         except Exception as exc:
             _LOGGER.exception("SmartHomeKI proposal %s failed", pid)
             state["results"][pid] = {"status": "failed", "saved": False, "reason": str(exc)}
+        try:
+            await record_audit(state, proposal, state["results"][pid])
+        except Exception:
+            _LOGGER.exception("SmartHomeKI audit persistence failed")
+            state["results"][pid]["audit_warning"] = "Audit persistence failed"
         await hass.services.async_call("persistent_notification", "create", {
             "title": "SmartHomeKI Änderung", "message": f"Vorgang {pid}: {state['results'][pid]['status']}"
         }, blocking=False)
@@ -557,6 +575,7 @@ class MCPView(HomeAssistantView):
                     ("preview_smarthomeki_restore", "Validate a local dashboard backup by proposal ID; no save."),
                     ("propose_smarthomeki_restore", "Restore the entire dashboard from a local backup. Explicit chat approval before staging and separate HA approval button within 120 seconds. Saves current dashboard first.")
                 ]])
+            result["tools"].append({"name": "get_smarthomeki_audit", "description": "Read recent local proposal outcomes and backup references, without operation payloads.", "inputSchema": {"type": "object", "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 100}}, "additionalProperties": False}, "annotations": {"readOnlyHint": True}})
         elif method == "tools/call":
             name = params.get("name")
             args = params.get("arguments") or {}
@@ -608,6 +627,12 @@ class MCPView(HomeAssistantView):
                         result = content({"proposal_id": pid, "status": "pending", "saved": False, "expires_in_seconds": TTL, **summary})
                 except (ValueError, TypeError) as exc:
                     result = content(str(exc), True)
+            elif name == "get_smarthomeki_audit":
+                limit = args.get("limit", 30) if isinstance(args, dict) else None
+                if not isinstance(args, dict) or set(args) - {"limit"} or type(limit) is not int or not 1 <= limit <= 100:
+                    result = content("Invalid audit limit", True)
+                else:
+                    result = content({"entries": list(reversed(state["audit"][-limit:]))})
             elif name == READ:
                 try:
                     _, config = await get_config(hass)
