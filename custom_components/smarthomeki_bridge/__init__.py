@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 
 from aiohttp import web
 from . import extensions as ext
+from . import batch
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.components.lovelace.const import LOVELACE_DATA, MODE_STORAGE
 from homeassistant.core import callback
@@ -397,7 +398,9 @@ async def apply_dashboard_approved(hass, state, proposal, pid):
             if digest(current) != proposal["base_hash"]:
                 raise ValueError("Dashboard changed since proposal; nothing saved")
             new_config = copy.deepcopy(current)
-            if proposal.get("kind") == "sidebar_visible":
+            if proposal.get("kind") == "dashboard_batch":
+                new_config = batch.plan(current, proposal["operations"])
+            elif proposal.get("kind") == "sidebar_visible":
                 # Allow exactly one existing kiosk-mode setting to change.
                 kiosk = new_config.get("kiosk_mode")
                 if not isinstance(kiosk, dict) or kiosk.get("hide_sidebar") is not True:
@@ -522,7 +525,14 @@ class MCPView(HomeAssistantView):
                 {"name": ACTION_PROPOSE, "description": "Stage on/off for light, switch, input_boolean or automation ONLY. Requires explicit chat approval BEFORE staging and Home Assistant approval button within 120 seconds. No locks, covers, climate, alarm or scripts.",
                  "inputSchema": {"type": "object", "properties": {"entity_id": {"type": "string"}, "service": {"type": "string", "enum": ["turn_on", "turn_off"]}}, "required": ["entity_id", "service"], "additionalProperties": False}, "annotations": {"readOnlyHint": False, "destructiveHint": True}},
                 {"name": STATUS, "description": "Check the result of a staged SmartHomeKI change. Read only.", "inputSchema": {"type": "object", "properties": {"proposal_id": {"type": "string"}}, "required": ["proposal_id"], "additionalProperties": False}, "annotations": {"readOnlyHint": True}},
-            ] + ext.TOOLS}
+            ] + ext.TOOLS + [
+                {"name": name, "description": description,
+                 "inputSchema": {"type": "object", "properties": {"operations": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"type": "object"}}}, "required": ["operations"], "additionalProperties": False},
+                 "annotations": {"readOnlyHint": name.startswith("preview")}}
+                for name, description in [
+                    ("preview_smarthomeki_batch", "Validate dashboard view additions, renames and moves without saving."),
+                    ("propose_smarthomeki_batch", "Stage exact dashboard batch. Explicit chat approval required before calling; separate HA approval button within 120 seconds. Backup before save.")
+                ]]}
         elif method == "tools/call":
             name = params.get("name")
             args = params.get("arguments") or {}
@@ -532,6 +542,26 @@ class MCPView(HomeAssistantView):
                 except Exception as exc:
                     _LOGGER.warning("SmartHomeKI extension failed: %s", type(exc).__name__)
                     result = content("Extension failed: " + (str(exc) if isinstance(exc, ValueError) else type(exc).__name__), True)
+            elif name in ("preview_smarthomeki_batch", "propose_smarthomeki_batch"):
+                try:
+                    if not isinstance(args, dict) or set(args) != {"operations"}:
+                        raise ValueError("Expected operations")
+                    _, config = await get_config(hass)
+                    operations = copy.deepcopy(args["operations"])
+                    planned = batch.plan(config, operations)
+                    summary = {"operations": operations, "base_hash": digest(config), "result_hash": digest(planned)}
+                    if name.startswith("preview"):
+                        result = content({"valid": True, "saved": False, **summary})
+                    else:
+                        async with state["lock"]:
+                            pid = stage(state, hass, {"kind": "dashboard_batch", "operations": operations, "base_hash": digest(config)})
+                        await hass.services.async_call("persistent_notification", "create", {
+                            "title": "SmartHomeKI – Dashboard batch approval",
+                            "message": f"{pid}: {json.dumps(operations, ensure_ascii=False)}. Approve only if intended, within 120 seconds."
+                        }, blocking=False)
+                        result = content({"proposal_id": pid, "status": "pending", "saved": False, "expires_in_seconds": TTL, **summary})
+                except (ValueError, TypeError) as exc:
+                    result = content(str(exc), True)
             elif name == READ:
                 try:
                     _, config = await get_config(hass)
