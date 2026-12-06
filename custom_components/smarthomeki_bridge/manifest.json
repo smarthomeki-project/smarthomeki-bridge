@@ -1,7 +1,7 @@
 {
   "domain": "smarthomeki_bridge",
   "name": "SmartHomeKI Bridge (approval-gated MCP)",
-  "version": "2.1.1",
+  "version": "3.0.0rc1",
   "documentation": "https://github.com/smarthomeki-project/smarthomeki-bridge",
   "dependencies": [
     "http",
