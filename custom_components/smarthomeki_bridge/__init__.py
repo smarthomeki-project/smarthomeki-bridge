@@ -403,7 +403,10 @@ async def apply_approved(hass, state, expected_id, user_id):
                 async def create(event):
                     await ext.apply(hass, state, {"extension": "calendar_event", "args": event})
                 outcome = await calendar_batch.execute(hass, proposal["args"], ext.validate, create)
-                state["results"][pid] = {**outcome, "saved": outcome["status"] == "executed"}
+                state["results"][pid] = {**outcome,
+                    "saved": None if outcome["status"] == "uncertain" else bool(outcome["completed"]),
+                    "all_saved": outcome["status"] == "executed",
+                    "saved_count": len(outcome["completed"])}
             elif proposal.get("kind") == "extension":
                 await ext.apply(hass, state, proposal)
                 state["results"][pid] = {"status": "executed", "saved": True}
