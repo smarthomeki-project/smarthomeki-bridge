@@ -393,6 +393,18 @@ async def apply_approved(hass, state):
         }, blocking=False)
 
 
+async def load_dashboard_backup(hass, state, backup_id):
+    if not isinstance(backup_id, str) or len(backup_id) != 16 or any(c not in "0123456789abcdef" for c in backup_id):
+        raise ValueError("Invalid backup ID")
+    record = await Store(hass, 1, "smarthomeki_bridge.backup_" + backup_id, private=True).async_load()
+    if not isinstance(record, dict) or record.get("dashboard") != state["dashboard_id"]:
+        raise ValueError("Backup not found for this dashboard")
+    config = record.get("config")
+    if not isinstance(config, dict) or not isinstance(config.get("views"), list):
+        raise ValueError("Invalid backup configuration")
+    return config
+
+
 async def apply_dashboard_approved(hass, state, proposal, pid):
             dashboard, current = await get_config(hass)
             if digest(current) != proposal["base_hash"]:
@@ -400,6 +412,10 @@ async def apply_dashboard_approved(hass, state, proposal, pid):
             new_config = copy.deepcopy(current)
             if proposal.get("kind") == "dashboard_batch":
                 new_config = batch.plan(current, proposal["operations"])
+            elif proposal.get("kind") == "restore_dashboard":
+                new_config = await load_dashboard_backup(hass, state, proposal["backup_id"])
+                if digest(new_config) != proposal["backup_hash"]:
+                    raise ValueError("Backup changed since proposal")
             elif proposal.get("kind") == "sidebar_visible":
                 # Allow exactly one existing kiosk-mode setting to change.
                 kiosk = new_config.get("kiosk_mode")
@@ -533,6 +549,14 @@ class MCPView(HomeAssistantView):
                     ("preview_smarthomeki_batch", "Validate dashboard view additions, renames and moves without saving."),
                     ("propose_smarthomeki_batch", "Stage exact dashboard batch. Explicit chat approval required before calling; separate HA approval button within 120 seconds. Backup before save.")
                 ]]}
+            result["tools"].extend([
+                {"name": name, "description": description,
+                 "inputSchema": {"type": "object", "properties": {"backup_id": {"type": "string", "pattern": "^[0-9a-f]{16}$"}}, "required": ["backup_id"], "additionalProperties": False},
+                 "annotations": {"readOnlyHint": name.startswith("preview"), "destructiveHint": not name.startswith("preview")}}
+                for name, description in [
+                    ("preview_smarthomeki_restore", "Validate a local dashboard backup by proposal ID; no save."),
+                    ("propose_smarthomeki_restore", "Restore the entire dashboard from a local backup. Explicit chat approval before staging and separate HA approval button within 120 seconds. Saves current dashboard first.")
+                ]])
         elif method == "tools/call":
             name = params.get("name")
             args = params.get("arguments") or {}
@@ -558,6 +582,28 @@ class MCPView(HomeAssistantView):
                         await hass.services.async_call("persistent_notification", "create", {
                             "title": "SmartHomeKI – Dashboard batch approval",
                             "message": f"{pid}: {json.dumps(operations, ensure_ascii=False)}. Approve only if intended, within 120 seconds."
+                        }, blocking=False)
+                        result = content({"proposal_id": pid, "status": "pending", "saved": False, "expires_in_seconds": TTL, **summary})
+                except (ValueError, TypeError) as exc:
+                    result = content(str(exc), True)
+            elif name in ("preview_smarthomeki_restore", "propose_smarthomeki_restore"):
+                try:
+                    if not isinstance(args, dict) or set(args) != {"backup_id"}:
+                        raise ValueError("Expected backup_id")
+                    backup_id = args["backup_id"]
+                    restored = await load_dashboard_backup(hass, state, backup_id)
+                    _, current = await get_config(hass)
+                    summary = {"backup_id": backup_id, "base_hash": digest(current), "backup_hash": digest(restored),
+                               "current_views": len(current["views"]), "restored_views": len(restored["views"])}
+                    if name.startswith("preview"):
+                        result = content({"valid": True, "saved": False, **summary})
+                    else:
+                        async with state["lock"]:
+                            pid = stage(state, hass, {"kind": "restore_dashboard", "backup_id": backup_id,
+                                "backup_hash": summary["backup_hash"], "base_hash": summary["base_hash"]})
+                        await hass.services.async_call("persistent_notification", "create", {
+                            "title": "SmartHomeKI – Dashboard restore approval",
+                            "message": f"{pid}: restore entire dashboard from {backup_id}. Approve only if intended, within 120 seconds."
                         }, blocking=False)
                         result = content({"proposal_id": pid, "status": "pending", "saved": False, "expires_in_seconds": TTL, **summary})
                 except (ValueError, TypeError) as exc:
