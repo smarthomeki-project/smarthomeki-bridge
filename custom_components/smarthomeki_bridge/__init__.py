@@ -566,7 +566,7 @@ class MCPView(HomeAssistantView):
         dashboard_id = state["dashboard_id"]
         approval_button = state["approval_button"]
         if method == "initialize":
-            result = {"protocolVersion": "2025-03-26", "capabilities": {"tools": {"listChanged": False}}, "serverInfo": {"name": "smarthomeki-bridge", "version": "2.1.1"}}
+            result = {"protocolVersion": "2025-03-26", "capabilities": {"tools": {"listChanged": False}}, "serverInfo": {"name": "smarthomeki-bridge", "version": "3.0.0rc1"}}
         elif method == "ping":
             result = {}
         elif method == "tools/list":
