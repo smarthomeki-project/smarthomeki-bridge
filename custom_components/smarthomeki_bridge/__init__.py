@@ -230,6 +230,8 @@ def stage(state, hass, proposal):
         raise ValueError("Another proposal is awaiting approval")
     if hass.states.get(state["approval_button"]) is None:
         raise ValueError("Approval button helper not found")
+    if state["pending"] is not None:
+        state["results"][state["pending"]["id"]] = {"status": "expired", "saved": False}
     pid = secrets.token_hex(8)
     state["pending"] = {"id": pid, "expires": time.monotonic() + TTL, **proposal}
     state["results"][pid] = {"status": "pending", "saved": False}
@@ -510,6 +512,9 @@ class DashboardView(HomeAssistantView):
     requires_auth = True
 
     async def get(self, request):
+        user = request.get("hass_user")
+        if user is None or not user.is_active or not user.is_admin:
+            return self.json({"error": "Administrator access required"}, status_code=403)
         try:
             hass = request.app["hass"]
             _, config = await get_config(hass)
