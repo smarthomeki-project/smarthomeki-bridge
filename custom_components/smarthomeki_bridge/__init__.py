@@ -370,6 +370,8 @@ async def record_audit(state, proposal, result):
              "time": datetime.now(timezone.utc).isoformat(), "status": result["status"]}
     if "backup" in result:
         entry["backup"] = result["backup"]
+    if "backup_id" in result:
+        entry["backup_id"] = result["backup_id"]
     records = (state["audit"] + [entry])[-500:]
     await state["audit_store"].async_save(records)
     state["audit"] = records
@@ -418,6 +420,8 @@ async def apply_approved(hass, state, expected_id, user_id):
 
 
 async def load_dashboard_backup(hass, state, backup_id):
+    if isinstance(backup_id, str):
+        backup_id = backup_id.removeprefix("smarthomeki_bridge.backup_")
     if not isinstance(backup_id, str) or len(backup_id) != 16 or any(c not in "0123456789abcdef" for c in backup_id):
         raise ValueError("Invalid backup ID")
     record = await Store(hass, 1, "smarthomeki_bridge.backup_" + backup_id, private=True).async_load()
@@ -485,7 +489,7 @@ async def apply_dashboard_approved(hass, state, proposal, pid):
             _, verified = await get_config(hass)
             if digest(verified) != digest(new_config):
                 raise ValueError("Post-save verification failed; inspect dashboard and backup")
-            state["results"][pid] = {"status": "saved", "saved": True, "backup": "smarthomeki_bridge.backup_" + pid}
+            state["results"][pid] = {"status": "saved", "saved": True, "backup": "smarthomeki_bridge.backup_" + pid, "backup_id": pid}
 
 
 
