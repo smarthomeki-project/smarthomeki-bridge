@@ -1,0 +1,5 @@
+# Authenticated deferred execution
+
+Proposed design; not implemented.
+
+For configuration APIs requiring an authenticated administrator request, separate staging, manual approval and execution. Stage a bounded immutable payload with a digest and requesting user ID. Bind the approval event to the exact proposal ID. After approval, permit a short-lived, single-use execution request from the original active administrator only. Revalidate the payload and current configuration before writing. Never accept replacement payloads at execution time. Do not mint tokens, impersonate users, or bypass HA authorization. Use the existing authenticated request credential only if the supported HA API permits it; otherwise leave writes disabled. Never log or persist credentials. Protect the approval helper from all agent-controlled actions. Test expiry, replay, concurrency, changed configuration, authorization, and failure after partial persistence. New automations must be inactive until separately approved for activation. Existing dashboard approval behavior remains unchanged until migration is tested.
