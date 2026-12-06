@@ -351,11 +351,13 @@ async def async_setup(hass, config):
             return
         old = event.data.get("old_state")
         new = event.data.get("new_state")
-        if new is None or (old is not None and old.state == new.state):
+        if new is None or old is None or old.state == new.state:
+            return
+        if new.context.user_id is None or new.context.parent_id is not None:
             return
         # An input_button's state is the timestamp of its latest press.
         if state["pending"] is not None:
-            hass.async_create_task(apply_approved(hass, state))
+            hass.async_create_task(apply_approved(hass, state, state["pending"]["id"], new.context.user_id))
 
     hass.bus.async_listen("state_changed", on_button)
     ext.setup_reports(hass, state)
@@ -372,10 +374,13 @@ async def record_audit(state, proposal, result):
     state["audit"] = records
 
 
-async def apply_approved(hass, state):
+async def apply_approved(hass, state, expected_id, user_id):
     async with state["lock"]:
         proposal = state["pending"]
-        if proposal is None:
+        if proposal is None or proposal["id"] != expected_id:
+            return
+        user = await hass.auth.async_get_user(user_id)
+        if user is None or not user.is_active or not user.is_admin:
             return
         state["pending"] = None  # One press can only consume one proposal.
         pid = proposal["id"]
