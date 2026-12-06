@@ -51,6 +51,31 @@ def plan(config, operations):
                 raise ValueError("Invalid index")
             views.remove(matches[0])
             views.insert(index, matches[0])
+        elif kind == "remove_view":
+            if set(op) != {"kind", "path", "old_view"} or len(matches) != 1:
+                raise ValueError("Expected exactly one view")
+            if len(views) <= 1 or matches[0] != op["old_view"]:
+                raise ValueError("Cannot remove last or changed view")
+            views.remove(matches[0])
+        elif kind == "move_card":
+            if set(op) != {"kind", "path", "section", "old_card", "index"} or len(matches) != 1:
+                raise ValueError("Invalid card move")
+            view = matches[0]
+            section = op["section"]
+            if section is None:
+                cards = view.get("cards")
+            else:
+                sections = view.get("sections")
+                if not isinstance(sections, list) or type(section) is not int or not 0 <= section < len(sections):
+                    raise ValueError("Invalid section")
+                cards = sections[section].get("cards")
+            if not isinstance(cards, list):
+                raise ValueError("Unsupported card container")
+            indices = [i for i, card in enumerate(cards) if card == op["old_card"]]
+            index = op["index"]
+            if len(indices) != 1 or type(index) is not int or not 0 <= index < len(cards):
+                raise ValueError("Invalid card or destination")
+            cards.insert(index, cards.pop(indices[0]))
         elif kind in ("add_card", "replace_card", "remove_card"):
             required = {"kind", "path", "section"}
             if kind != "add_card":
